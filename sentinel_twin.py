@@ -47,13 +47,28 @@ class DigitalTwin:
             src, dst = link["from"], link["to"]
             if src in failed_devices or dst in failed_devices:
                 continue
-            if (src, dst) in failed_links:
+            if self._link_names(link) & failed_links:
                 continue
             graph.setdefault(src, []).append(dst)
             if link.get("bidirectional", True):
-                if (dst, src) not in failed_links:
-                    graph.setdefault(dst, []).append(src)
+                graph.setdefault(dst, []).append(src)
         return graph
+
+    @staticmethod
+    def _link_names(link: dict) -> Set[Tuple[str, str]]:
+        """Return the (source, destination) pairs that refer to this link.
+
+        A bidirectional link is one physical link, so either order names it.
+        """
+        src, dst = link["from"], link["to"]
+        if link.get("bidirectional", True):
+            return {(src, dst), (dst, src)}
+        return {(src, dst)}
+
+    def unknown_links(self, links: Set[Tuple[str, str]]) -> Set[Tuple[str, str]]:
+        """Return the given links that do not exist in the topology."""
+        known = set().union(*(self._link_names(link) for link in self.links))
+        return links - known
 
     def reachable(
         self,
@@ -120,7 +135,13 @@ def main() -> None:
     if unknown:
         raise SystemExit(f"Unknown device(s): {', '.join(sorted(unknown))}")
 
-    result = twin.simulate(set(args.fail_device), set(args.fail_link))
+    failed_links = set(args.fail_link)
+    unknown_links = twin.unknown_links(failed_links)
+    if unknown_links:
+        names = sorted(f"{src}:{dst}" for src, dst in unknown_links)
+        raise SystemExit(f"Unknown link(s): {', '.join(names)}")
+
+    result = twin.simulate(set(args.fail_device), failed_links)
     print_report(result)
 
 
